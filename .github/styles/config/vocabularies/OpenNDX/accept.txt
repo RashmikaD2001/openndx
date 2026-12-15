@@ -18,6 +18,7 @@
 (?i)deployers?
 (?i)dev
 (?i)Dockerfiles?
+(?i)Docusaurus
 (?i)DTOs
 (?i)enum
 (?i)env
@@ -60,6 +61,7 @@
 (?i)subgraph
 (?i)timestamptz
 (?i)Trivy
+(?i)typechecks?
 (?i)uncomment
 (?i)unstaged
 (?i)untrusted
