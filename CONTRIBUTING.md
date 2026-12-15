@@ -32,6 +32,7 @@ The bot matches each commit to a GitHub account by its author email. If the bot 
 | Git, GNU Make and curl                                                    | Any recent version                                                                            | The `make` commands and the pre-commit hook. `make` downloads golangci-lint with curl.                                                                             |
 | [Node.js](https://nodejs.org/en) and [pnpm](https://pnpm.io/installation) | Node 24.15 or later, and pnpm 12, as pinned in [`portals/package.json`](portals/package.json) | The Consent Portal and `make setup`, which installs its dependencies. `make mdlint` and the pre-commit hook run markdownlint with it.                              |
 | [Docker](https://docs.docker.com/get-docker/) with Compose v2             | Any recent version                                                                            | The local stack (`make up`, `make deps`), the integration tests, and the link and spelling checks (`make linkcheck`, `make prose`). The unit tests do not need it. |
+| [draw.io desktop](https://github.com/jgraph/drawio-desktop/releases)      | Any recent version                                                                            | `make diagrams`, which exports the diagrams. On macOS, `brew install --cask drawio` installs it. If `drawio` isn't on your `PATH`, set `DRAWIO` to its command.    |
 
 On macOS, the Xcode Command Line Tools (`xcode-select --install`) provide Make, Git and clang.
 
@@ -172,13 +173,15 @@ Every Go target works on the whole module. For the full list of commands, run `m
 | `make mdlint-fix`       | Applies markdownlint's fixes and aligns the tables with Prettier                                                                 |
 | `make linkcheck`        | Checks the links and `#anchors` in the Markdown files with lychee. Needs Docker.                                                 |
 | `make prose`            | Checks spelling and term casing in the Markdown files with Vale. Needs Docker.                                                   |
-| `make docs-check`       | Runs `make mdlint`, `make linkcheck` and `make prose`                                                                            |
+| `make diagrams`         | Exports each draw.io diagram whose `.svg` is out of date. Needs the draw.io desktop app.                                         |
+| `make diagrams-check`   | Lists the diagrams whose `.svg` is out of date, and fails if there are any, as CI does                                           |
+| `make docs-check`       | Runs `make mdlint`, `make linkcheck`, `make prose` and `make diagrams-check`                                                     |
 | `make docs-site`        | Builds the [documentation site](#documentation-site) into `website/build`. It fails on a broken link or anchor.                  |
 | `make docs-site-serve`  | Serves the documentation site at <http://localhost:3000/openndx/>, and reloads it when a page changes                            |
 | `make docs-site-test`   | Typechecks the documentation site's code and runs its unit tests                                                                 |
 | `make clean`            | Removes `bin/` and the coverage files                                                                                            |
 
-Before you push, run `make fmt` and `make check`, and `make docs-check` when you change Markdown.
+Before you push, run `make fmt` and `make check`, and `make docs-check` when you change Markdown or a diagram.
 
 ### Unit Tests
 
@@ -247,6 +250,32 @@ These rules cover the Markdown docs, the OpenAPI specifications and code comment
 - **Copy examples from a real run**, so that commands, requests and queries work as written.
 - **Start each section with its point**, for the reader the document is for: someone who runs OpenNDX, integrates with it or contributes to it.
 - **In code comments, say why, not what.** Leave out a comment that only repeats the code.
+
+#### Diagrams
+
+Draw a diagram in Mermaid, in a ```` ```mermaid ```` block. GitHub renders it, and it stays text that's easy to review and change.
+
+- Draw a flowchart top-down (`flowchart TD`), with short labels and one scenario. GitHub scales a wide diagram down to fit the page, which makes its text small.
+- Number the messages of a sequence diagram with `autonumber`, and put a step inside one component in a `Note over` it.
+- Colour a box by where it sits, not by which component it is. Add the `classDef` lines for the classes the diagram uses:
+
+  ```text
+  classDef accent fill:#0f172a,color:#ffffff,stroke:#64748b,stroke-width:2px
+  classDef exchange stroke:#2563eb,stroke-width:2px
+  classDef management stroke:#0d9488,stroke-width:2px
+  ```
+
+  `accent` is for the diagram's subject, `exchange` for the rest of OpenNDX's data-exchange path (the Orchestration Engine, the PDP, the Consent Engine and the Consent Portal), and `management` for the Portal Backend and `ondx`. Any other box, such as a citizen, a consumer app, a data provider, PostgreSQL, or ThunderID, the identity provider OpenNDX embeds, gets no class. Only the borders take the colour, besides the subject's fill, so the boxes read in light and dark mode.
+- Draw a request as a solid arrow (`-->`), and identity or audit traffic, such as tokens, keys and audit records, as a dotted one (`-.->`). The labels and line styles must say everything the colours do, so a reader who can't see colour misses nothing.
+- Describe the diagram in an `accDescr:` line, for screen readers.
+
+Draw a diagram in draw.io only when Mermaid can't lay it out legibly, such as an architecture with many labelled connections:
+
+- Keep its source, a `.drawio` file, in `docs/diagrams/`, and show the `.svg` that `make diagrams` exports next to it. Edit the `.drawio` file in draw.io or its VS Code extension, then run `make diagrams` and commit both files; CI fails when an `.svg` is out of date.
+- Give it a white background, so it looks the same in dark mode, and plain-text labels (Formatted Text off), so the SVG holds real text. Use the colours above, a dashed line for identity or audit traffic, and a legend for both. Draw a boundary, such as OpenNDX's, as a tinted area without an outline, so a dashed line always means identity or audit traffic, and give each connection a route of its own, so no two lines run on top of each other.
+- Write alt text that says what it shows, and keep its facts in the prose too, since search doesn't read images.
+
+A diagram shows only what exists today.
 
 ### License Headers
 

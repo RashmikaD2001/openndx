@@ -4,15 +4,7 @@ The data-exchange gateway. A data consumer sends one GraphQL query; the OE check
 
 ## Overview
 
-```mermaid
-flowchart LR
-    C[Data consumer] -->|"POST /public/graphql<br/>Bearer token"| OE
-    OE -->|decide| PDP[Policy Decision Point]
-    OE -->|create consent| CE[Consent Engine]
-    OE -->|sub-queries| P[Data providers]
-    OE -.->|audit records, OTLP| A[OpenTelemetry backend]
-    S[/schema.graphql/] -->|read at startup| OE
-```
+![The Orchestration Engine's neighbours: the consumer gets a token from ThunderID (Embedded IdP) and posts its query to the OE, which verifies it with ThunderID's cached signing keys, reads schema.graphql at startup, asks the Policy Decision Point and then the Consent Engine, fans out sub-queries to the data providers, and sends audit records to an OpenTelemetry backend when one is configured.](../../docs/diagrams/oe-context.svg)
 
 The OE splits a consumer query into one sub-query per provider using `@sourceInfo` directives in its GraphQL schema, so consumers never see which provider holds which field. It reads that schema from a file at startup and keeps no database. The only callers are data consumers (machine clients).
 
@@ -73,16 +65,18 @@ Every key with its default, and the error codes: [CONFIGURATION.md](CONFIGURATIO
 
 ```mermaid
 sequenceDiagram
+    accDescr: The consumer posts its query. The OE validates the token and query, normalizes the query and plans one sub-query per provider. It asks the PDP whether the application is authorized and whether consent is needed, and when the owner's consent is required, it creates a consent with the Consent Engine. It then sends the sub-queries to the providers in parallel and returns the merged response.
+    autonumber
     participant C as Consumer
-    participant OE
+    participant OE as Orchestration Engine
     participant PDP
-    participant CE
+    participant CE as Consent Engine
     participant P as Providers
     C->>OE: POST /public/graphql
-    OE->>OE: validate token and query, normalize it, plan one sub-query per provider by @sourceInfo
+    Note over OE: validate the token and query,<br/>normalize it, then plan one sub-query<br/>per provider from @sourceInfo
     OE->>PDP: POST /api/v1/policy/decide
     PDP-->>OE: authorized? consent needed?
-    opt owner consent required
+    opt when the owner's consent is required
         OE->>CE: POST /internal/api/v1/consents
         CE-->>OE: pending or approved
     end

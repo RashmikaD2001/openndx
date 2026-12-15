@@ -29,11 +29,12 @@ make up OTEL=1                          # (or deps) also start a local OpenObser
 go test ./internal/pdp/fieldpolicy -run TestService_PatchPolicy -count=1
 make lint LINT_FLAGS=--new-from-rev=HEAD   # only issues in uncommitted changes
 make help                               # every target
-make docs-check                         # markdownlint, lychee and Vale on the Markdown (lychee and Vale need Docker)
+make docs-check                         # markdownlint, lychee, Vale and the diagram check (lychee and Vale need Docker)
 make mdlint-fix                         # fix the Markdown lint findings and align the tables
 make docs-site                          # build the docs site (website/); fails on a broken link or anchor
 make docs-site-serve                    # preview it at http://localhost:3000/openndx/
 make docs-site-test                     # typecheck the site's code and run its unit tests
+make diagrams                           # export each .drawio diagram whose .svg is out of date (needs the draw.io desktop app)
 ```
 
 - `make lint` and `make check` lint the whole module and fail on any issue; CI reports only issues on changed lines. `git fetch upstream && make lint LINT_FLAGS=--new-from-merge-base=upstream/main` shows what CI will report. The pre-commit hook can be skipped with `git commit --no-verify`.
@@ -78,3 +79,4 @@ A consumer sends one GraphQL query to the **Orchestration Engine**. The OE plans
   - Write short sentences in plain words. Keep names, codes and values exact, and use one term per concept.
   - Mark planned features as planned, copy examples from a real run, and start each section with its point.
   - In comments, say why, not what; leave out a comment that only repeats the code.
+  - Draw diagrams in Mermaid: flowcharts top-down with short labels and one scenario, sequence diagrams with `autonumber`, boxes coloured by where they sit with the `accent`, `exchange` and `management` classes in CONTRIBUTING.md's Diagrams section, dotted arrows for identity and audit traffic, labels and line styles that say everything the colours do, and an `accDescr:` line. Use draw.io only where Mermaid can't lay a diagram out legibly, such as an architecture with many labelled connections: keep the `.drawio` source in `docs/diagrams/`, show the `.svg` that `make diagrams` exports next to it, and commit both (CI fails on an out-of-date `.svg`). Show only what exists today.
