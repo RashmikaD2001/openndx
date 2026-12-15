@@ -19,6 +19,9 @@ catalog:
 allowBuilds:
   "@swc/core": false
   core-js: false
+  # Its script only switches its files between Vue 2 and 3; it ships Vue 3's,
+  # which Scalar's API reference uses.
+  vue-demi: false
 
 # Every copy of the docs plugin is the site's own. The search plugin depends on
 # it too, and a second copy would come with React contexts that the site's

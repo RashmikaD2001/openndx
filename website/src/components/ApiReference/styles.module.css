@@ -1,0 +1,12 @@
+/**
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Lanka Software Foundation
+ */
+
+.reference {
+  margin-top: 1rem;
+}
+
+.loading {
+  color: var(--ifm-color-content-secondary);
+}
