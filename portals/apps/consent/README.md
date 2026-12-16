@@ -81,7 +81,7 @@ A `401` shows a "session expired, sign in again" message, a `403` goes to an una
 
 ## How it works
 
-- The `consentId` from the link is kept in `localStorage` across the sign-in redirect and removed after a decision.
+- Sign-in returns to the page it started from, query string included, so the `consentId` from the link is read from the URL after the sign-in redirect. The page travels in the sign-in request's OAuth2 `state`, which only that sign-in can use, so on a shared device the next user never inherits it. Signing in from `/consents/:consentId` returns to that consent. A sign-in the identity provider refuses, such as a cancelled one, also returns to that page, so the owner can sign in again.
 - After a decision the portal shows a confirmation, tells the opening window (`postMessage("consentGranted")`), and tries to close itself. The Consent Engine returns no return URL, so there is no redirect back to the consumer; the consumer repeats its request.
 - A consent is bound to the data owner: the token's subject claim must equal the consent's `ownerId`. Which claim that is, is set in the Consent Engine (`idp.subjectClaim`). The bundled stack uses `nic`, so the access token must carry it. See [CONSENT_LIFECYCLE.md](../../../cmd/ce/CONSENT_LIFECYCLE.md#who-may-decide).
 
@@ -98,9 +98,10 @@ All from `portals/`:
 ```bash
 pnpm --filter consent-portal run build     # type-check and production build
 pnpm --filter consent-portal run lint
+pnpm --filter consent-portal run test      # unit tests
 ```
 
-There is no test script. To run the portal against the other services, see [running the platform](../../../CONTRIBUTING.md#running-the-platform). Docker builds must use `portals/` as the build context (`docker build -f portals/apps/consent/Dockerfile portals`), as Compose does.
+The unit tests are the `src/**/*.test.ts` files, run with Node's test runner (`node --test`). To run the portal against the other services, see [running the platform](../../../CONTRIBUTING.md#running-the-platform). Docker builds must use `portals/` as the build context (`docker build -f portals/apps/consent/Dockerfile portals`), as Compose does.
 
 Source is in [`src`](src): `pages` (routes), `contexts/ConsentContext.tsx` (consent state and decisions), `components`, `types`.
 
