@@ -8,16 +8,29 @@
 // reader prefers less motion, and a reader can pause it or pick a step.
 
 import Link from '@docusaurus/Link';
-import {useEffect, useId, useRef, useState} from 'react';
+import {useEffect, useId, useRef, useState, useSyncExternalStore} from 'react';
 import type {ReactNode} from 'react';
 import type {HomeLink} from '../../lib/home.ts';
 import TextWithCode from '../TextWithCode';
 import {LAYOUTS, OPENNDX_NODES, STEPS, SUMMARY} from './steps.ts';
-import type {Layout, NodeDrawing, NodeId, PathId, Step} from './steps.ts';
+import type {Box, Layout, NodeDrawing, NodeId, PathId, Step} from './steps.ts';
 import styles from './styles.module.css';
+import {TRAVEL_MS, WORK_MS, timeline} from './timeline.ts';
 
-/** How long each step shows while playing. */
-const STEP_MS = 4500;
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+
+/** Whether the reader prefers less motion, kept current as they change it. The server renders without motion. */
+function useLessMotion(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia(REDUCED_MOTION);
+      query.addEventListener('change', onChange);
+      return () => query.removeEventListener('change', onChange);
+    },
+    () => window.matchMedia(REDUCED_MOTION).matches,
+    () => true,
+  );
+}
 
 export default function QueryWalkthrough({howItWorks}: {howItWorks?: HomeLink}): ReactNode {
   const [step, setStep] = useState(0);
@@ -25,47 +38,44 @@ export default function QueryWalkthrough({howItWorks}: {howItWorks?: HomeLink}):
   const [onScreen, setOnScreen] = useState(false);
   const pausedByReader = useRef(false);
   const playedByReader = useRef(false);
-  const lessMotion = useRef(false);
-  const root = useRef<HTMLDivElement>(null);
+  const lessMotion = useLessMotion();
+  const stage = useRef<HTMLDivElement>(null);
 
-  // Start once half of it is on screen, unless the reader prefers less motion
-  // or has paused it. A reader who turns on reduced motion later stops the
-  // automatic playback, but not playback they started with Play.
+  // Start once half of the drawing is on screen, unless the reader prefers
+  // less motion or has paused it. The drawing, not the whole walkthrough: on a
+  // small phone the steps under it make the walkthrough more than twice the
+  // screen's height, so half of it never fits.
   useEffect(() => {
-    const element = root.current;
+    const element = stage.current;
     if (!element) {
       return undefined;
     }
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-    lessMotion.current = motion.matches;
-    const onMotionChange = (event: MediaQueryListEvent): void => {
-      lessMotion.current = event.matches;
-      if (event.matches && !playedByReader.current) {
-        setPlaying(false);
-      }
-    };
-    motion.addEventListener('change', onMotionChange);
     const observer = new IntersectionObserver(
       ([entry]) => {
         setOnScreen(entry.isIntersecting);
-        if (entry.isIntersecting && !lessMotion.current && !pausedByReader.current) {
+        if (entry.isIntersecting && !window.matchMedia(REDUCED_MOTION).matches && !pausedByReader.current) {
           setPlaying(true);
         }
       },
       {threshold: 0.5},
     );
     observer.observe(element);
-    return () => {
-      observer.disconnect();
-      motion.removeEventListener('change', onMotionChange);
-    };
+    return () => observer.disconnect();
   }, []);
+
+  // A reader who turns on reduced motion stops the automatic playback, but not
+  // playback they started with Play; either way the drawing stops moving.
+  useEffect(() => {
+    if (lessMotion && !playedByReader.current) {
+      setPlaying(false);
+    }
+  }, [lessMotion]);
 
   useEffect(() => {
     if (!playing || !onScreen) {
       return undefined;
     }
-    const timer = window.setTimeout(() => setStep((current) => (current + 1) % STEPS.length), STEP_MS);
+    const timer = window.setTimeout(() => setStep((current) => (current + 1) % STEPS.length), timeline(STEPS[step]).ms);
     return () => window.clearTimeout(timer);
   }, [playing, onScreen, step]);
 
@@ -80,11 +90,13 @@ export default function QueryWalkthrough({howItWorks}: {howItWorks?: HomeLink}):
     playedByReader.current = !playing;
     setPlaying(!playing);
   };
-  const moving = playing && onScreen;
+  // Playing on screen moves the drawing, unless the reader prefers less
+  // motion: then it advances as when paused, with no tokens and no pulses.
+  const moving = playing && onScreen && !lessMotion;
 
   return (
-    <div ref={root} className={styles.walkthrough}>
-      <div className={styles.stage}>
+    <div className={styles.walkthrough}>
+      <div ref={stage} className={styles.stage}>
         <Drawing layout={LAYOUTS.wide} step={STEPS[step]} moving={moving} className={styles.wide} />
         <Drawing layout={LAYOUTS.tall} step={STEPS[step]} moving={moving} className={styles.tall} />
       </div>
@@ -117,15 +129,46 @@ export default function QueryWalkthrough({howItWorks}: {howItWorks?: HomeLink}):
 }
 
 /**
- * The drawing at one step. Its lit paths' dashes move only while it plays, so
- * Pause stops all motion, and an arrowhead on each lit path shows which way it
- * goes, with or without motion.
+ * The drawing at one step. While it moves, the step's beats run in turn:
+ * tokens travel the lit paths, and a ring pulses round each node while it
+ * works on the query. Otherwise, paused or for a reader who prefers less
+ * motion, nothing moves: each lit path has an arrowhead at each end a token
+ * travels to, and a ring stays round each node that works.
  */
 function Drawing({layout, step, moving, className}: {layout: Layout; step: Step; moving: boolean; className: string}): ReactNode {
-  // The page has two drawings, so each needs its own marker id.
-  const arrow = `arrow-${useId()}`;
+  // The page has two drawings, so each needs its own ids.
+  const id = useId();
+  const arrow = `${id}-arrow`;
+  const pathId = (path: PathId): string => `${id}-${path}`;
+  const out = new Set<PathId>();
+  const back = new Set<PathId>();
+  const working = new Set<NodeId>();
+  for (const beat of step.beats) {
+    if ('travel' in beat) {
+      for (const path of beat.travel) {
+        (beat.back ? back : out).add(path);
+      }
+    } else {
+      for (const node of beat.work) {
+        working.add(node);
+      }
+    }
+  }
+  const beats = useRef<SVGGElement>(null);
+
+  // SVG animations run on the page's clock, so a step's beats wait for this to
+  // start them, each at its time, when the step shows.
+  useEffect(() => {
+    if (!moving) {
+      return;
+    }
+    beats.current?.querySelectorAll<SVGAnimationElement>('[data-at]').forEach((animation) => {
+      animation.beginElementAt(Number(animation.dataset.at) / 1000);
+    });
+  }, [step, moving]);
+
   return (
-    <svg className={classes(className, moving && styles.moving)} viewBox={`0 0 ${layout.width} ${layout.height}`} role="img" aria-label={SUMMARY}>
+    <svg className={className} viewBox={`0 0 ${layout.width} ${layout.height}`} role="img" aria-label={SUMMARY}>
       <defs>
         <marker id={arrow} viewBox="0 0 10 10" refX={10} refY={5} markerWidth={4} markerHeight={4} orient="auto-start-reverse">
           <path className={styles.arrow} d="M0 0L10 5L0 10z" />
@@ -138,24 +181,61 @@ function Drawing({layout, step, moving, className}: {layout: Layout; step: Step;
       <text className={styles.caption} x={layout.providersCaption.x} y={layout.providersCaption.y} textAnchor="middle">
         PROVIDERS
       </text>
-      {(Object.entries(layout.paths) as [PathId, string][]).map(([id, d]) => {
-        const on = step.paths.includes(id);
-        // A path is drawn towards the box it leads to; a step that goes back points the other way.
-        const head = on ? `url(#${arrow})` : undefined;
-        return (
-          <path
-            key={id}
-            d={d}
-            className={classes(styles.path, on && styles.on, step.back && styles.back)}
-            markerEnd={step.back ? undefined : head}
-            markerStart={step.back ? head : undefined}
-          />
-        );
-      })}
-      {(Object.entries(layout.nodes) as [NodeId, NodeDrawing][]).map(([id, node]) => (
-        <NodeBox key={id} node={node} openndx={OPENNDX_NODES.has(id)} on={step.nodes.includes(id)} />
+      {(Object.entries(layout.paths) as [PathId, string][]).map(([path, d]) => (
+        // A path is drawn towards the box it leads to, so travel back points at its start.
+        <path
+          key={path}
+          id={pathId(path)}
+          d={d}
+          className={classes(styles.path, (out.has(path) || back.has(path)) && styles.on)}
+          markerEnd={out.has(path) ? `url(#${arrow})` : undefined}
+          markerStart={back.has(path) ? `url(#${arrow})` : undefined}
+        />
       ))}
+      {(Object.entries(layout.nodes) as [NodeId, NodeDrawing][]).map(([node, drawing]) => (
+        <NodeBox key={node} node={drawing} openndx={OPENNDX_NODES.has(node)} on={step.nodes.includes(node)} />
+      ))}
+      {moving ? (
+        // Keyed by the step, so its beats are new elements that haven't run yet.
+        <g ref={beats} key={step.title}>
+          {timeline(step).beats.map(({beat, at}, index) =>
+            'travel' in beat
+              ? beat.travel.map((path) => <Token key={`${index}-${path}`} href={`#${pathId(path)}`} at={at} back={beat.back} />)
+              : beat.work.map((node) => <Ring key={`${index}-${node}`} box={layout.nodes[node].box} at={at} />),
+          )}
+        </g>
+      ) : (
+        [...working].map((node) => <Ring key={node} box={layout.nodes[node].box} />)
+      )}
     </svg>
+  );
+}
+
+/** A token's trip along one path, shown only while it travels. */
+function Token({href, at, back}: {href: string; at: number; back?: boolean}): ReactNode {
+  const dur = `${TRAVEL_MS}ms`;
+  return (
+    <circle className={styles.token} r={6} opacity={0}>
+      <set attributeName="opacity" to="1" begin="indefinite" dur={dur} data-at={at} />
+      <animateMotion begin="indefinite" dur={dur} data-at={at} fill="freeze" calcMode="linear" keyTimes="0;1" keyPoints={back ? '1;0' : '0;1'}>
+        <mpath href={href} />
+      </animateMotion>
+    </circle>
+  );
+}
+
+/** The ring round a node that works on the query: for its beat, pulsing, when given a time; otherwise it stays. */
+function Ring({box, at}: {box: Box; at?: number}): ReactNode {
+  const dur = `${WORK_MS}ms`;
+  return (
+    <rect className={styles.ring} x={box.x - 7} y={box.y - 7} width={box.w + 14} height={box.h + 14} rx={17} visibility={at === undefined ? undefined : 'hidden'}>
+      {at !== undefined && (
+        <>
+          <set attributeName="visibility" to="visible" begin="indefinite" dur={dur} data-at={at} />
+          <animate attributeName="stroke-opacity" values="1;0.3;1" begin="indefinite" dur={dur} data-at={at} />
+        </>
+      )}
+    </rect>
   );
 }
 
