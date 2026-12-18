@@ -6,24 +6,32 @@ package middleware
 import (
 	"context"
 
-	"github.com/google/uuid"
 	"github.com/openndx/openndx/internal/audit"
 	"github.com/openndx/openndx/internal/monitoring"
 	"github.com/openndx/openndx/internal/oe/consent"
 	"github.com/openndx/openndx/internal/oe/federator"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
 	"github.com/openndx/openndx/internal/oe/policy"
+	"github.com/openndx/openndx/internal/oe/query"
 )
 
-// Auditor writes the orchestration engine's audit events to an audit.Sink.
-// It implements federator.Auditor.
+// Auditor writes the orchestration engine's audit events to an audit.Sink. It
+// is the Auditor of each step of answering a query, each of which audits its
+// own call: query.Service records the query received, policy.Service the PDP
+// call, consent.Service the Consent Engine call and the federator each
+// provider call.
 type Auditor struct {
 	sink      audit.Sink
 	actorType string
 	actorID   string
 }
 
-var _ federator.Auditor = (*Auditor)(nil)
+var (
+	_ query.Auditor     = (*Auditor)(nil)
+	_ policy.Auditor    = (*Auditor)(nil)
+	_ consent.Auditor   = (*Auditor)(nil)
+	_ federator.Auditor = (*Auditor)(nil)
+)
 
 // NewAuditor returns an Auditor that writes to sink and attributes service-initiated
 // events to actorType and actorID (from config.AuditConfig). A nil sink records nothing.
@@ -48,22 +56,13 @@ func (a *Auditor) logEvent(ctx context.Context, record audit.Record) {
 // This limit prevents audit logs from becoming too large when there are many errors
 const maxAuditErrorsToLog = 3
 
-// withTraceID returns ctx and its trace ID, generating one when ctx has none.
-func withTraceID(ctx context.Context) (context.Context, string) {
-	traceID := monitoring.GetTraceIDFromContext(ctx)
-	if traceID == "" {
-		traceID = uuid.New().String()
-		ctx = monitoring.WithTraceID(ctx, traceID)
-	}
-	return ctx, traceID
-}
-
 // RequestReceived logs a DATA_REQUEST event for a consumer query entering the orchestration engine.
 // The query text is not recorded: its arguments can identify a citizen. The later
 // POLICY_CHECK and PROVIDER_FETCH events record which fields were asked for.
-// Returns the updated context with traceID to ensure trace correlation
-func (a *Auditor) RequestReceived(ctx context.Context, appID, _ string) context.Context {
-	ctx, traceID := withTraceID(ctx)
+func (a *Auditor) RequestReceived(ctx context.Context, appID, _ string) {
+	// query.Service starts the trace before the first event, so the events of a
+	// query share its trace ID. An event without one is written without it.
+	traceID := monitoring.GetTraceIDFromContext(ctx)
 
 	// The consumer application is the actor; there is no target for the entry point
 	a.logEvent(ctx, audit.Record{
@@ -80,12 +79,10 @@ func (a *Auditor) RequestReceived(ctx context.Context, appID, _ string) context.
 			},
 		},
 	})
-	return ctx
 }
 
 // PolicyCheck logs a POLICY_CHECK event after a request to the Policy Decision Point.
-// Returns the updated context with traceID to ensure trace correlation
-func (a *Auditor) PolicyCheck(ctx context.Context, appID string, req *policy.PdpRequest, resp *policy.PdpResponse, err error) context.Context {
+func (a *Auditor) PolicyCheck(ctx context.Context, appID string, req *policy.PdpRequest, resp *policy.PdpResponse, err error) {
 	status := audit.StatusSuccess
 	requestMetadata := map[string]interface{}{"applicationId": appID}
 	responseMetadata := make(map[string]interface{})
@@ -120,12 +117,11 @@ func (a *Auditor) PolicyCheck(ctx context.Context, appID string, req *policy.Pdp
 	}
 
 	// Policy Decision Point is a service, so targetType is "SERVICE"
-	return a.logServiceEvent(ctx, "POLICY_CHECK", "policy-decision-point", requestMetadata, responseMetadata, status)
+	a.logServiceEvent(ctx, "POLICY_CHECK", "policy-decision-point", requestMetadata, responseMetadata, status)
 }
 
 // ConsentCheck logs a CONSENT_CHECK event after a request to the Consent Engine.
-// Returns the updated context with traceID to ensure trace correlation
-func (a *Auditor) ConsentCheck(ctx context.Context, appID, ownerID string, req *consent.CreateConsentRequest, resp *consent.ConsentResponseInternalView, err error) context.Context {
+func (a *Auditor) ConsentCheck(ctx context.Context, appID, ownerID string, req *consent.CreateConsentRequest, resp *consent.ConsentResponseInternalView, err error) {
 	status := audit.StatusSuccess
 	requestMetadata := map[string]interface{}{"applicationId": appID}
 	responseMetadata := make(map[string]interface{})
@@ -149,7 +145,7 @@ func (a *Auditor) ConsentCheck(ctx context.Context, appID, ownerID string, req *
 	}
 
 	// Consent Engine is a service, so targetType is "SERVICE"
-	return a.logServiceEvent(ctx, "CONSENT_CHECK", "consent-engine", requestMetadata, responseMetadata, status)
+	a.logServiceEvent(ctx, "CONSENT_CHECK", "consent-engine", requestMetadata, responseMetadata, status)
 }
 
 // ProviderFetch logs a PROVIDER_FETCH event after a sub-query to a provider.
@@ -204,10 +200,9 @@ func (a *Auditor) ProviderFetch(ctx context.Context, fetch federator.ProviderFet
 }
 
 // logServiceEvent logs an event in which the orchestration engine (the configured actor)
-// calls the service targetID. Returns the updated context with traceID (if one was generated)
-// to ensure trace correlation.
-func (a *Auditor) logServiceEvent(ctx context.Context, eventType, targetID string, requestMetadata, responseMetadata map[string]interface{}, status audit.Status) context.Context {
-	ctx, traceID := withTraceID(ctx)
+// calls the service targetID.
+func (a *Auditor) logServiceEvent(ctx context.Context, eventType, targetID string, requestMetadata, responseMetadata map[string]interface{}, status audit.Status) {
+	traceID := monitoring.GetTraceIDFromContext(ctx)
 
 	meta := make(map[string]interface{})
 	if len(requestMetadata) > 0 {
@@ -227,7 +222,4 @@ func (a *Auditor) logServiceEvent(ctx context.Context, eventType, targetID strin
 		TargetID:   targetID,
 		Metadata:   meta,
 	})
-
-	// Return the updated context to ensure traceID correlation across the request flow
-	return ctx
 }
