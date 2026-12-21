@@ -6,7 +6,6 @@ package federator
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/openndx/openndx/internal/oe/federator/schema"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
@@ -14,7 +13,8 @@ import (
 
 // SchemaSource supplies the active consumer schema.
 type SchemaSource interface {
-	// Active returns the compiled schema consumer queries are validated and federated against.
+	// Active returns the compiled schema consumer queries are validated and
+	// federated against, with the argument mappings resolved against it.
 	Active(ctx context.Context) (*schema.CompiledSchema, error)
 }
 
@@ -66,29 +66,19 @@ type Deps struct {
 	Auditor Auditor
 }
 
-// Options configure how queries are federated.
-type Options struct {
-	// ArgMapping maps consumer query arguments to provider query arguments.
-	ArgMapping []*graphql.ArgMapping
-}
-
-// New returns a Federator that uses deps and opts.
+// New returns a Federator that uses deps.
 // It fails fast on configuration that would reject every request.
-func New(deps Deps, opts Options) (*Federator, error) {
+func New(deps Deps) (*Federator, error) {
 	if deps.Providers == nil {
 		return nil, errors.New("fatal configuration error: a provider registry is required")
 	}
 	if deps.Schemas == nil {
 		return nil, errors.New("fatal configuration error: a schema source is required")
 	}
-	targetTypes, err := targetArgTypes(opts.ArgMapping)
-	if err != nil {
-		return nil, fmt.Errorf("fatal configuration error: %w", err)
-	}
 	if deps.Auditor == nil {
 		deps.Auditor = noopAuditor{}
 	}
-	return &Federator{deps: deps, opts: opts, targetTypes: targetTypes}, nil
+	return &Federator{deps: deps}, nil
 }
 
 type noopAuditor struct{}

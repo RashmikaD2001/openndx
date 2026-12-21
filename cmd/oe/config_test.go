@@ -140,9 +140,9 @@ providers:
         clientSecret: "{{env:TEST_OE_CIVIL_REGISTRY_SECRET}}"
 argMappings:
   - schemaId: identity-registry-v1
-    targetArgName: nic
-    sourceArgPath: personInfo-nic
-    targetArgPath: person
+    source: "Query.personInfo(nic:)"
+    target: "person(nic:)"
+    targetType: "ID!"
 otel:
   endpoint: http://otel-collector:4318
   logs:
@@ -183,10 +183,10 @@ otel:
 	assert.Equal(t, "civil-registry-secret", cfg.Providers[1].Auth.OAuth2.ClientSecret, "the secret placeholder is read from the environment")
 
 	assert.Equal(t, []*graphql.ArgMapping{{
-		SchemaID:      "identity-registry-v1",
-		TargetArgName: "nic",
-		SourceArgPath: "personInfo-nic",
-		TargetArgPath: "person",
+		SchemaID:   "identity-registry-v1",
+		Source:     "Query.personInfo(nic:)",
+		Target:     "person(nic:)",
+		TargetType: "ID!",
 	}}, cfg.ArgMappings)
 }
 
@@ -239,10 +239,21 @@ func TestLoadConfigErrors(t *testing.T) {
 		{name: "invalid pdp url", extra: "pdp:\n  url: pdp.internal", wantErr: "pdp.url"},
 		{name: "invalid consent engine url", extra: "consentEngine:\n  url: ftp://ce.internal\n  ownerIdArgName: nic", wantErr: "consentEngine.url must use http or https"},
 		{name: "empty audit actor", extra: "audit:\n  actorId: \"\"", wantErr: "audit.actorType and audit.actorId"},
-		{name: "incomplete arg mapping", extra: "argMappings:\n  - schemaId: identity-registry-v1\n    targetArgName: nic", wantErr: "argMappings[0] must set"},
+		{name: "empty arg mapping", extra: "argMappings:\n  -", wantErr: "argMappings[0] is empty"},
+		{name: "incomplete arg mapping", extra: "argMappings:\n  - schemaId: identity-registry-v1\n    source: \"Query.personInfo(nic:)\"", wantErr: "argMappings[0].target is required"},
+		{
+			name:    "malformed arg mapping source",
+			extra:   "argMappings:\n  - schemaId: identity-registry-v1\n    source: personInfo-nic\n    target: \"person(nic:)\"",
+			wantErr: `argMappings[0].source: "personInfo-nic" is not a field argument coordinate`,
+		},
+		{
+			name:    "malformed arg mapping targetType",
+			extra:   "argMappings:\n  - schemaId: identity-registry-v1\n    source: \"Query.personInfo(nic:)\"\n    target: \"person(nic:)\"\n    targetType: \"[ID\"",
+			wantErr: `argMappings[0].targetType: "[ID" is not a GraphQL type`,
+		},
 		{
 			name:    "arg mapping for an unknown provider",
-			extra:   "providers:\n  - id: identity-registry-v1\n    url: http://identity-registry.internal\nargMappings:\n  - schemaId: identity-registy-v1\n    targetArgName: nic\n    sourceArgPath: personInfo-nic\n    targetArgPath: person",
+			extra:   "providers:\n  - id: identity-registry-v1\n    url: http://identity-registry.internal\nargMappings:\n  - schemaId: identity-registy-v1\n    source: \"Query.personInfo(nic:)\"\n    target: \"person(nic:)\"",
 			wantErr: `argMappings[0].schemaId "identity-registy-v1" matches no provider id`,
 		},
 		{name: "invalid otel endpoint", extra: "otel:\n  endpoint: otel-collector:4318", wantErr: "invalid otel configuration"},
@@ -273,7 +284,7 @@ func TestCommittedConfigsLoad(t *testing.T) {
 			require.NoError(t, err)
 			_, err = provider.NewRegistry(cfg.Providers...)
 			require.NoError(t, err, "the providers are valid")
-			_, err = schema.Load(cfg.SchemaPath)
+			_, err = schema.Load(cfg.SchemaPath, cfg.ArgMappings)
 			require.NoError(t, err, "schemaPath names the schema next to the config")
 		})
 	}
@@ -329,7 +340,7 @@ func TestCommittedConfigsFederate(t *testing.T) {
 			t.Run(configFile+"/"+tc.name, func(t *testing.T) {
 				cfg, err := loadConfig([]string{"-config", configFile})
 				require.NoError(t, err)
-				schemas, err := schema.Load(cfg.SchemaPath)
+				schemas, err := schema.Load(cfg.SchemaPath, cfg.ArgMappings)
 				require.NoError(t, err)
 
 				pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

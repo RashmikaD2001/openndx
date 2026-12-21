@@ -11,7 +11,6 @@ import (
 	"github.com/openndx/openndx/internal/oe/federator/operation"
 	"github.com/openndx/openndx/internal/oe/internals/errors"
 	"github.com/openndx/openndx/internal/oe/pkg/graphql"
-	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/vektah/gqlparser/v2/gqlerror"
 )
 
@@ -21,9 +20,6 @@ import (
 // Build one with New.
 type Federator struct {
 	deps Deps
-	opts Options
-	// targetTypes are the parsed targetArgTypes of opts.ArgMapping.
-	targetTypes map[*graphql.ArgMapping]*ast.Type
 }
 
 // createErrorResponse creates a GraphQL error response with the given message and optional extensions
@@ -86,7 +82,7 @@ func (f *Federator) Prepare(ctx context.Context, request graphql.Request) (*Plan
 		return nil, operationErrorResponse(err)
 	}
 
-	plan, err := buildPlan(op, f.opts.ArgMapping, f.targetTypes)
+	plan, err := buildPlan(op, compiled.ArgMappings())
 	if err != nil {
 		slog.InfoContext(ctx, "Failed to plan query", "Error", err)
 		resp := createErrorResponseWithCode(err.Error(), errors.CodeBadRequest)

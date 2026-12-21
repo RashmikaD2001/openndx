@@ -28,10 +28,8 @@ const personSchemaSDL = `
 	}
 `
 
-var personOptions = Options{
-	ArgMapping: []*graphql.ArgMapping{
-		{SchemaID: "identity-registry-schema", TargetArgName: "nic", SourceArgPath: "personInfo-nic", TargetArgPath: "person"},
-	},
+var personArgMappings = []*graphql.ArgMapping{
+	{SchemaID: "identity-registry-schema", Source: "Query.personInfo(nic:)", Target: "person(nic:)"},
 }
 
 // federate prepares request and executes the plan, as query.Service does once
@@ -47,29 +45,22 @@ func federate(ctx context.Context, f *Federator, request graphql.Request) graphq
 // TestNew tests that New fails fast on configuration that would reject every request.
 func TestNew(t *testing.T) {
 	providers := fakeRegistry{}
-	schemas := staticSchema("type Query { a: String }")
+	schemas := staticSchema{sdl: "type Query { a: String }"}
 
 	t.Run("fails without a provider registry", func(t *testing.T) {
-		_, err := New(Deps{Schemas: schemas}, Options{})
+		_, err := New(Deps{Schemas: schemas})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "provider registry is required")
 	})
 
 	t.Run("fails without a schema source", func(t *testing.T) {
-		_, err := New(Deps{Providers: providers}, Options{})
+		_, err := New(Deps{Providers: providers})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "schema source is required")
 	})
 
-	t.Run("fails when a targetArgType isn't a GraphQL type", func(t *testing.T) {
-		_, err := New(Deps{Providers: providers, Schemas: schemas}, Options{
-			ArgMapping: []*graphql.ArgMapping{{SchemaID: "identity-registry", SourceArgPath: "a-nic", TargetArgPath: "person", TargetArgName: "nic", TargetArgType: "[ID"}},
-		})
-		assert.EqualError(t, err, `fatal configuration error: argMappings[0].targetArgType: "[ID" is not a GraphQL type`)
-	})
-
 	t.Run("succeeds without optional dependencies", func(t *testing.T) {
-		f, err := New(Deps{Providers: providers, Schemas: schemas}, Options{})
+		f, err := New(Deps{Providers: providers, Schemas: schemas})
 		require.NoError(t, err)
 		assert.NotNil(t, f.deps.Auditor, "a nil Auditor should default to one that records nothing")
 	})
@@ -127,7 +118,7 @@ func TestPrepare(t *testing.T) {
 	req := graphql.Request{Query: `query { personInfo(nic: "123") { fullName } }`}
 
 	t.Run("plans the provider fields the query reads and keeps its operation", func(t *testing.T) {
-		f, err := New(Deps{Providers: fakeRegistry{}, Schemas: staticSchema(personSchemaSDL)}, personOptions)
+		f, err := New(Deps{Providers: fakeRegistry{}, Schemas: staticSchema{sdl: personSchemaSDL, mappings: personArgMappings}})
 		require.NoError(t, err)
 
 		plan, rejected := f.Prepare(context.Background(), req)
@@ -140,7 +131,7 @@ func TestPrepare(t *testing.T) {
 	})
 
 	t.Run("rejects the query when no schema is available", func(t *testing.T) {
-		f, err := New(Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}}, personOptions)
+		f, err := New(Deps{Providers: fakeRegistry{}, Schemas: failingSchemaSource{}})
 		require.NoError(t, err)
 
 		plan, rejected := f.Prepare(context.Background(), req)
@@ -174,7 +165,7 @@ func TestPrepare_ValidatesAgainstSchema(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run("rejects a query with a "+tt.name, func(t *testing.T) {
-			f, err := New(Deps{Providers: fakeRegistry{}, Schemas: staticSchema(schemaSDL)}, personOptions)
+			f, err := New(Deps{Providers: fakeRegistry{}, Schemas: staticSchema{sdl: schemaSDL, mappings: personArgMappings}})
 			require.NoError(t, err)
 
 			plan, rejected := f.Prepare(context.Background(), graphql.Request{Query: tt.query})
@@ -200,9 +191,9 @@ func TestExecute(t *testing.T) {
 		auditor := &recordingAuditor{}
 		f, err := New(Deps{
 			Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
-			Schemas:   staticSchema(personSchemaSDL),
+			Schemas:   staticSchema{sdl: personSchemaSDL, mappings: personArgMappings},
 			Auditor:   auditor,
-		}, personOptions)
+		})
 		require.NoError(t, err)
 
 		resp := federate(context.Background(), f, req)
@@ -226,9 +217,9 @@ func TestExecute(t *testing.T) {
 		auditor := &recordingAuditor{}
 		f, err := New(Deps{
 			Providers: fakeRegistry{"identity-registry-schema": &fakeProvider{err: fmt.Errorf("connection refused")}},
-			Schemas:   staticSchema(personSchemaSDL),
+			Schemas:   staticSchema{sdl: personSchemaSDL, mappings: personArgMappings},
 			Auditor:   auditor,
-		}, personOptions)
+		})
 		require.NoError(t, err)
 
 		resp := federate(context.Background(), f, req)
@@ -247,8 +238,8 @@ func TestExecute(t *testing.T) {
 		identityRegistry := &fakeProvider{}
 		f, err := New(Deps{
 			Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
-			Schemas:   staticSchema(personSchemaSDL),
-		}, personOptions)
+			Schemas:   staticSchema{sdl: personSchemaSDL, mappings: personArgMappings},
+		})
 		require.NoError(t, err)
 		plan, rejected := f.Prepare(context.Background(), graphql.Request{Query: `query { personInfo(nic: "123") { __typename } }`})
 		require.Nil(t, rejected)
@@ -312,8 +303,8 @@ func TestPrepare_KeepsQueryValuesOutOfTheLog(t *testing.T) {
 
 			f, err := New(Deps{
 				Providers: fakeRegistry{"identity-registry-schema": &fakeProvider{}},
-				Schemas:   staticSchema(schemaSDL),
-			}, Options{})
+				Schemas:   staticSchema{sdl: schemaSDL},
+			})
 			require.NoError(t, err)
 
 			plan, rejected := f.Prepare(context.Background(), tt.request)
@@ -342,7 +333,7 @@ func TestFederate_SharedSchemaConcurrently(t *testing.T) {
 			fullName: String @sourceInfo(providerField: "person.fullName", schemaId: "identity-registry-schema")
 			address: String @sourceInfo(providerField: "person.address", schemaId: "identity-registry-schema")
 		}
-	`)
+	`, personArgMappings)
 	require.NoError(t, err)
 	identityRegistry := &fakeProvider{resp: graphql.Response{Data: map[string]interface{}{
 		"person": map[string]interface{}{"fullName": "Jane Doe", "address": "Central City"},
@@ -350,7 +341,7 @@ func TestFederate_SharedSchemaConcurrently(t *testing.T) {
 	f, err := New(Deps{
 		Providers: fakeRegistry{"identity-registry-schema": identityRegistry},
 		Schemas:   fixedSchema{compiled},
-	}, personOptions)
+	})
 	require.NoError(t, err)
 
 	var wg sync.WaitGroup

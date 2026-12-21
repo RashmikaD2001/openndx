@@ -73,11 +73,12 @@ func run() error {
 	}()
 	auditSink := audit.NewExportSink(tel.SlogHandler())
 
-	// The consumer schema is read once at startup. To change it, deploy a new
-	// schema file and restart, so every OE instance serves the same schema.
-	consumerSchema, err := schema.Load(config.SchemaPath)
+	// The consumer schema is read once at startup, with the argument mappings
+	// resolved against it. To change either, deploy a new schema file or config
+	// and restart, so every OE instance serves the same schema.
+	consumerSchema, err := schema.Load(config.SchemaPath, config.ArgMappings)
 	if err != nil {
-		return fmt.Errorf("load the consumer schema (check schemaPath in the config file): %w", err)
+		return fmt.Errorf("load the consumer schema (check schemaPath and argMappings in the config file): %w", err)
 	}
 	slog.Info("Loaded consumer schema", "path", config.SchemaPath)
 
@@ -128,8 +129,6 @@ func newQueryService(config *Config, schemas federator.SchemaSource, auditor *mi
 		Providers: federator.ProviderLookup(providers.Get),
 		Schemas:   schemas,
 		Auditor:   auditor,
-	}, federator.Options{
-		ArgMapping: config.ArgMappings,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("initialize federator: %w", err)
